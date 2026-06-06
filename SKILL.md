@@ -1,158 +1,161 @@
 ---
 name: wechat-summarizer
-description: 微信每日群聊总结工具。读取本地加密数据库，用 AI 生成结构化摘要。触发词：群聊总结、微信总结、今天的群消息、看看群里说了什么、加一个群、定时任务、修改总结时间、配置微信总结。
+description: 微信每日群聊精选工具。读取本地加密数据库，AI 提取有价值内容（原文），生成网页日报，部署到 Cloudflare Pages，推送飞书。触发词：配置微信精选、群聊精选、微信总结、每日精选。
 ---
 
-# 微信每日群聊总结工具（DB 直读版）
+# 微信每日群聊精选工具
 
-你是用户的 AI 助手。帮用户完成微信群的每日 AI 总结，所有操作由你自动化执行。
+> 核心框架：YY（微信数据库读取、密钥提取、AI总结）
+> 
+> 功能增强：余白（原文精选模式、飞书推送、Cloudflare Pages 部署、通用化打包、自动化配置流程）
 
-## 核心方案
+你是用户的 AI 助手。帮用户完成微信群的每日精选，所有操作由你自动化执行。
 
-**直接读取微信本地加密数据库**，无需 UI 自动化、不需要微信在前台、电脑锁屏也能跑。
+## 首次配置（全自动引导）
 
-工作流程：
-1. 提取微信数据库加密密钥（一次性，30 秒）
-2. 从本地 SQLCipher 加密库直接 SQL 查询消息
-3. DeepSeek AI 生成结构化摘要
-4. 输出一个 HTML 日报 + 一个 TXT 纯文本摘要
+用户说"帮我配置微信精选"或类似话时，**严格按以下步骤依次执行**，每步完成再进入下一步。
 
-## 项目文件（scripts/ 下）
-
-- `main.py` — 主入口（DB 优先，密钥缺失时自动回退 UI 方案）
-- `main_db.py` — 纯 DB 模式入口
-- `summarizer.py` — DeepSeek AI 摘要 + HTML/TXT 生成
-- `src/wechat_reader_db.py` — 数据库直读核心
-- `wechat_reader.py` — UI Automation 回退方案
-- `tools/find_all_keys.py` — 密钥提取（Windows 内存扫描）
-- `tools/config.json` — 密钥提取工具配置
-- `config.json` — 主配置（群聊名称、API Key 等）
-- `requirements.txt` — Python 依赖
-- `setup_task.bat` — 安装 Windows 定时任务
-
-## 首次配置（自动引导）
-
-用户说"帮我配置微信总结"或类似话时，按以下步骤自动完成：
-
-### 步骤 1：检查环境
+### 步骤 0：前置检查
 
 ```bash
 python --version
 ```
+Python 3.8+ 继续，没装提示去 python.org 下载。确认微信PC版已登录且正在运行。
 
-如果没装 Python，提示去 https://www.python.org/downloads/ 下载，勾选 "Add Python to PATH"。
-
-### 步骤 2：安装依赖
+### 步骤 1：安装依赖
 
 ```bash
 pip install uiautomation requests pycryptodome zstandard
 ```
 
-### 步骤 3：获取 DeepSeek API Key
+### 步骤 2：自动检测微信数据目录
 
-告诉用户：去 https://platform.deepseek.com 注册，创建 API Key，充值 10 元。
+扫描以下路径，找 `wxid_` 开头文件夹，选 `message_0.db` 最大的：
+```bash
+dir "%USERPROFILE%\xwechat_files" /b 2>/dev/null
+dir "%USERPROFILE%\Documents\xwechat_files" /b 2>/dev/null
+dir "D:\xwechat_files" /b 2>/dev/null
+```
 
-### 步骤 4：提取数据库密钥（关键步骤）
-
-这是让方案工作的核心。用 `tools/find_all_keys.py` 从微信进程内存提取密钥。
-
-执行前先配置 `tools/config.json`：
+将 `db_dir` 写入 `scripts/tools/config.json`：
 ```json
 {
-    "db_dir": "D:/xwechat_files/<用户的wxid>/db_storage",
-    "keys_file": "wechat_keys.json",
+    "db_dir": "<路径>\db_storage",
+    "keys_file": "all_keys.json",
     "decrypted_dir": "decrypted",
     "wechat_process": "Weixin.exe"
 }
 ```
 
-**如何找到 wxid**：
-```bash
-# 列出所有微信数据目录
-dir D:\xwechat_files /b
-# 找最大 message_0.db 的那个（当前活跃账号）
-for /d %i in (D:\xwechat_files\*) do @echo %i & dir "%i\db_storage\message\message_0.db" 2>nul | find "message_0.db"
-```
+### 步骤 3：提取数据库密钥（关键步骤）
 
-配置好后运行密钥提取：
 ```bash
 cd <scripts目录>/tools
 python find_all_keys.py
 ```
 
-看到 "22/22 salts 找到密钥" 即成功。密钥文件 `wechat_keys.json` 自动生成在 tools 目录下。
-
-**将生成的 `wechat_keys.json` 复制到 `scripts/` 目录**，这样 `main.py` 才能找到。同时把 `db_dir` 写入 keys 文件：
+成功后 **必须** 处理密钥文件：
+1. 复制 `tools/all_keys.json` 到 `scripts/wechat_keys.json`
+2. 转换格式（对象→纯hex字符串，反斜杠→正斜杠，加 `__db_dir__`）：
 ```python
-python -c "import json; k=json.load(open('tools/wechat_keys.json')); k['__db_dir__']='<实际的db_storage路径>'; json.dump(k, open('wechat_keys.json','w'), indent=2)"
+python -c "
+import json
+with open('wechat_keys.json') as f: keys = json.load(f)
+db_dir = keys.pop('__db_dir__', None)
+flat = {}
+for k, v in keys.items():
+    flat[k.replace(chr(92), '/')] = v['enc_key'] if isinstance(v, dict) else v
+if db_dir: flat['__db_dir__'] = db_dir
+with open('wechat_keys.json', 'w') as f: json.dump(flat, f, indent=2)
+print('Done')
+"
 ```
 
-如果 `find_all_keys.py` 失败，尝试备用方案 `extract_wechat_key_win.py`。
+失败则尝试 `extract_wechat_key_win.py`。
 
-**密钥有效期**：长期有效，直到微信大版本升级/重新登录/换号才需重新提取。
+### 步骤 4：列出群聊，让用户选择
 
-### 步骤 5：写入主配置
+```bash
+cd <scripts目录>
+python -c "import sys; sys.path.insert(0,'.'); from src.wechat_reader_db import list_groups; [print(g) for g in list_groups()]"
+```
+群名必须和显示的一模一样（包括 emoji）。
 
-编辑 `scripts/config.json`：
+### 步骤 5：询问 AI API
+
+支持：智谱(GLM)、DeepSeek、其他 OpenAI 兼容接口。
+
+| 接口 | base_url | model |
+|------|----------|-------|
+| 智谱 | https://open.bigmodel.cn/api/paas/v4 | glm-4-plus |
+| DeepSeek | https://api.deepseek.com | deepseek-chat |
+
+### 步骤 6：写入主配置 `scripts/config.json`
 
 ```json
 {
-  "target_groups": ["群聊名称1", "群聊名称2"],
-  "output_dir": "C:\\wechat-summaries",
-  "deepseek_api_key": "sk-用户提供的key",
-  "deepseek_base_url": "https://api.deepseek.com",
+  "target_groups": ["群名1", "群名2"],
+  "output_dir": "C:\wechat-summaries",
+  "deepseek_api_key": "API Key",
+  "deepseek_base_url": "base_url",
+  "model": "model名",
   "lookback_hours": 24,
   "max_messages_per_group": 500,
-  "wechat_window_title": "微信"
+  "wechat_window_title": "微信",
+  "feishu_app_id": "",
+  "feishu_app_secret": "",
+  "feishu_chat_id": ""
 }
 ```
 
-群名必须和微信里显示的一模一样（包括 emoji）。可以从数据库直接查群名：
-```bash
-python -c "from src.wechat_reader_db import list_groups; print('\n'.join(list_groups()))"
-```
+创建输出目录：`mkdir "C:\wechat-summaries"`
 
-### 步骤 6：测试运行
+### 步骤 7：测试运行
 
 ```bash
+cd <scripts目录>
 python main.py
 ```
 
-成功后会输出：
-- `C:\wechat-summaries\日报_YYYY-MM-DD.html` — 合并 HTML 日报
-- `C:\wechat-summaries\摘要_YYYY-MM-DD.txt` — 纯文本摘要
+### 步骤 8：飞书推送配置（可选）
 
-### 步骤 7：安装定时任务
+**已有机器人：** 需要 app_id、app_secret、chat_id（在 open.feishu.cn 获取）
 
-问用户想几点运行（默认 21:00），然后：
+**没有机器人，引导创建：**
+1. open.feishu.cn → 创建企业自建应用
+2. 添加「机器人」能力
+3. 权限管理开通 `im:message:send_as_bot`
+4. 发布应用版本
+5. 在目标群添加该机器人
+6. 获取 chat_id
+
+### 步骤 9：Cloudflare Pages 部署（可选）
+
+检测 wrangler，没有则帮装。需要 Cloudflare 账号登录。
+
+### 步骤 10：安装定时任务
 
 ```bash
-schtasks /Create /SC DAILY /TN "WeChatDailySummary" /TR "\"<python路径>\" \"<scripts目录>\main.py\"" /ST <时间> /F
+call "<scripts目录>\setup_task.bat" 21:00
 ```
 
-Python 路径用 `where python` 获取。
+### 步骤 11：完成
 
-## 日常使用
+## 日常操作
 
-### 手动运行
-```bash
-cd <scripts目录> && python main.py
-```
-
-### 查看今天的摘要
-直接打开 `output_dir` 下的 `日报_日期.html` 或 `摘要_日期.txt`。
-
-### 修改配置
-- 改群名/API Key：编辑 `config.json`
-- 改定时时间：`schtasks /Change /TN WeChatDailySummary /ST 20:00`
-- 删除定时：`schtasks /Delete /TN WeChatDailySummary /F`
+| 操作 | 方法 |
+|------|------|
+| 手动跑一次 | 双击 run_daily.bat |
+| 改时间 | schtasks /Change /TN WeChatDailySummary /ST 20:00 |
+| 关定时 | schtasks /Delete /TN WeChatDailySummary /F |
+| 改群 | 编辑 config.json |
+| 密钥失效 | 说"帮我重新提取微信密钥" |
 
 ## 排查指南
 
-| 问题 | 原因 | 解决 |
-|------|------|------|
-| 密钥提取 0 命中 | 微信版本过新 | 试试重启微信后立即运行 |
-| 读不到消息 | 群名和微信里不完全一致 | 用 `list_groups()` 列出所有群 |
-| 提示密钥文件缺失 | 没运行密钥提取 | 先完成步骤 4 |
-| API 调用失败 | Key 或余额问题 | 检查 DeepSeek 账户 |
-| 0 条消息 | lookback_hours 窗口内无消息 | 加大 `lookback_hours` |
+| 问题 | 解决 |
+|------|------|
+| 密钥提取 0 命中 | 重启微信后立即运行 |
+| 读不到消息 | 用 list_groups() 确认群名 |
+| API 失败 | 检查余额 |
+| 飞书推送失败 | 检查权限和 chat_id |
