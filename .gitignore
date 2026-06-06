@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+wechat_keys.json
+tools/all_keys.json
+decrypted/
+config.json
+!tools/config.example.json
