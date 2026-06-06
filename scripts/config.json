@@ -1,0 +1,13 @@
+{
+  "target_groups": ["【交流2群】🌲2026IP训练营", "【禁言版】🌲2026百天IP训练营"],
+  "output_dir": "C:\\wechat-summaries",
+  "deepseek_api_key": "1de7f54fa25c4e1bbae4ce755cdbe597.r0Yu6nVahms6SbAa",
+  "deepseek_base_url": "https://open.bigmodel.cn/api/paas/v4",
+  "model": "glm-4-plus",
+  "lookback_hours": 24,
+  "max_messages_per_group": 500,
+  "wechat_window_title": "微信",
+  "feishu_app_id": "cli_aa945e40383bdbe1",
+  "feishu_app_secret": "WyClOsSxIB8FDFDizH1o1ff72e8NHEnB",
+  "feishu_chat_id": "oc_66acd7fdb48c9876162b4cd51425a020"
+}
